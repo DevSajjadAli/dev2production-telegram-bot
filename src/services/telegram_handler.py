@@ -180,6 +180,17 @@ class TelegramHandler:
             
         except Exception as e:
             logger.error("Error handling message", error=str(e), exc_info=True)
+            # Send error message to user
+            try:
+                await self.telegram_client.send_message(
+                    chat_id=chat_id,
+                    text=(
+                        "I'm having trouble processing your request right now. "
+                        "Please try again or click 👤 Talk to Human to connect with our team directly."
+                    ),
+                )
+            except Exception as send_error:
+                logger.error("Failed to send error message", error=str(send_error))
     
     async def handle_command(self, chat_id: int, command: str):
         """Handle bot commands"""

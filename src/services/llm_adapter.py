@@ -84,8 +84,8 @@ Examples:
 """
     
     @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        stop=stop_after_attempt(2),  # Reduced from 3 to 2 for faster response
+        wait=wait_exponential(multiplier=1, min=1, max=5),  # Faster retries
     )
     async def generate_response(
         self,
@@ -145,7 +145,17 @@ Examples:
                 return generated_text
                 
         except httpx.HTTPError as e:
-            logger.error("LLM API HTTP error", error=str(e), exc_info=True)
+            logger.error(
+                "LLM API HTTP error", 
+                error=str(e),
+                status_code=getattr(e.response, 'status_code', None) if hasattr(e, 'response') else None,
+                response_text=e.response.text if hasattr(e, 'response') else None,
+                exc_info=True
+            )
+            return self._fallback_response()
+        
+        except KeyError as e:
+            logger.error("LLM response format error - missing expected key", error=str(e), exc_info=True)
             return self._fallback_response()
         
         except Exception as e:
@@ -178,7 +188,13 @@ Examples:
         """Fallback response when LLM is unavailable"""
         return (
             "I'm having trouble processing your request right now. "
-            "Please try again or click 👤 Talk to Human to connect with our team directly."
+            "Please try again in a moment.\n\n"
+            "Meanwhile, here are some quick options:\n\n"
+            "[BUTTONS]\n"
+            '{\"text\": \"🚀 Start a Project\", \"action\": \"start_project\"}\n'
+            '{\"text\": \"💰 View Pricing\", \"action\": \"view_pricing\"}\n'
+            '{\"text\": \"👤 Talk to Human\", \"action\": \"contact_team\"}\n'
+            "[/BUTTONS]"
         )
     
     async def check_quota(self) -> Dict[str, Any]:
