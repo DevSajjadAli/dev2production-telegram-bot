@@ -15,19 +15,16 @@ class Settings(BaseSettings):
     
     # Application
     APP_NAME: str = Field(default="Dev2Production Bot")
-    SECRET_KEY: str = Field(..., min_length=32)
-    
-    # Database (Replit provides this automatically)
-    DATABASE_URL: str = Field(default="")
+    SECRET_KEY: str = Field(default="dev-secret-key-change-in-production-min-32-chars")
     
     # Telegram
     TELEGRAM_BOT_TOKEN: str = Field(..., min_length=40)
-    TELEGRAM_WEBHOOK_SECRET: str = Field(..., min_length=32)
+    TELEGRAM_WEBHOOK_SECRET: str = Field(default="default-webhook-secret-change-me-32chars")
     TELEGRAM_WEBHOOK_URL: str = Field(...)
     AGENT_GROUP_CHAT_ID: Optional[int] = Field(default=None)
     
-    # LongCat API
-    LONGCAT_API_KEY: str = Field(..., min_length=20)
+    # LongCat API (optional for now)
+    LONGCAT_API_KEY: Optional[str] = Field(default=None)
     LONGCAT_BASE_URL: str = Field(default="https://api.longcat.chat/v1")
     LONGCAT_MODEL: str = Field(default="gpt-4o-mini")
     LONGCAT_MAX_TOKENS: int = Field(default=500)
@@ -49,25 +46,12 @@ class Settings(BaseSettings):
             raise ValueError("Invalid Telegram bot token")
         return v
     
-    @validator("SECRET_KEY")
-    def validate_secret_key(cls, v):
-        """Ensure secret key is strong"""
-        if len(v) < 32:
-            raise ValueError("SECRET_KEY must be at least 32 characters")
-        return v
-    
-    @validator("DATABASE_URL", pre=True, always=True)
-    def get_database_url(cls, v):
-        """Get DATABASE_URL from Replit or environment"""
-        if v:
-            return v
-        # Replit provides DATABASE_URL automatically
-        return os.getenv("DATABASE_URL", "postgresql://localhost/dev2prod_bot")
-    
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
         case_sensitive = True
+        # Don't fail if .env doesn't exist
+        env_file_required = False
 
 
 # Global settings instance

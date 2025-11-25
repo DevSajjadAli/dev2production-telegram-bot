@@ -1,10 +1,8 @@
 """Telegram webhook handlers"""
-from fastapi import APIRouter, Request, Header, HTTPException, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Request, Header, HTTPException
 
 from src.core.config import settings
 from src.core.logging import get_logger
-from src.db.base import get_db
 from src.services.telegram_handler import TelegramHandler
 
 router = APIRouter()
@@ -14,7 +12,6 @@ logger = get_logger(__name__)
 @router.post("/telegram")
 async def telegram_webhook(
     request: Request,
-    db: AsyncSession = Depends(get_db),
     x_telegram_bot_api_secret_token: str = Header(None),
 ):
     """
@@ -33,7 +30,7 @@ async def telegram_webhook(
         logger.info("Received telegram update", update_id=update_data.get("update_id"))
         
         # Process update
-        handler = TelegramHandler(db)
+        handler = TelegramHandler()
         await handler.process_update(update_data)
         
         return {"ok": True}

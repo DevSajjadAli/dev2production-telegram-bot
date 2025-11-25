@@ -1,21 +1,20 @@
 """Telegram update handler"""
 from typing import Dict, Any, Optional
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import settings
 from src.core.logging import get_logger
-from src.services.conversation_manager import ConversationManager
 from src.services.telegram_client import TelegramClient
 
 logger = get_logger(__name__)
+
+# Simple in-memory storage for conversation tracking
+conversations = {}
 
 
 class TelegramHandler:
     """Handles incoming Telegram updates"""
     
-    def __init__(self, db: AsyncSession):
-        self.db = db
-        self.conversation_manager = ConversationManager(db)
+    def __init__(self):
         self.telegram_client = TelegramClient(settings.TELEGRAM_BOT_TOKEN)
     
     async def process_update(self, update: Dict[str, Any]):
@@ -49,23 +48,21 @@ class TelegramHandler:
                 text=text[:50],
             )
             
-            # Get or create conversation
-            conversation = await self.conversation_manager.get_or_create(
-                telegram_user_id=telegram_user_id,
-                telegram_username=username,
-            )
+            # Track conversation in memory
+            if telegram_user_id not in conversations:
+                conversations[telegram_user_id] = {
+                    "username": username,
+                    "messages": []
+                }
             
-            # Save user message
-            await self.conversation_manager.add_message(
-                conversation_id=str(conversation.id),
-                sender_type="user",
-                content=text,
-                telegram_message_id=message_id,
-            )
+            conversations[telegram_user_id]["messages"].append({
+                "text": text,
+                "message_id": message_id
+            })
             
             # Handle commands
             if text.startswith("/"):
-                await self.handle_command(chat_id, text, conversation)
+                await self.handle_command(chat_id, text)
                 return
             
             # For now, just acknowledge
@@ -77,9 +74,7 @@ class TelegramHandler:
         except Exception as e:
             logger.error("Error handling message", error=str(e), exc_info=True)
     
-    async def handle_command(
-        self, chat_id: int, command: str, conversation: Any
-    ):
+    async def handle_command(self, chat_id: int, command: str):
         """Handle bot commands"""
         
         if command == "/start":

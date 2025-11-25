@@ -5,7 +5,6 @@ from fastapi.responses import JSONResponse
 
 from src.core.config import settings
 from src.core.logging import configure_logging, get_logger
-from src.db.base import init_db, close_db
 from src.api import webhooks, health
 
 # Configure logging
@@ -18,26 +17,18 @@ async def lifespan(app: FastAPI):
     """Application lifespan manager"""
     # Startup
     logger.info("Starting application", environment=settings.ENVIRONMENT)
-    
-    try:
-        # Initialize database
-        await init_db()
-        logger.info("Database initialized")
-    except Exception as e:
-        logger.error("Failed to initialize database", error=str(e))
-        raise
+    logger.info("Bot running without database - in-memory storage only")
     
     yield
     
     # Shutdown
     logger.info("Shutting down application")
-    await close_db()
 
 
 # Create FastAPI app
 app = FastAPI(
     title=settings.APP_NAME,
-    description="Telegram bot for dev2production.tech using LongCat.chat LLM",
+    description="Telegram bot for dev2production.tech",
     version="0.1.0",
     lifespan=lifespan,
     docs_url="/docs" if settings.DEBUG else None,
@@ -77,9 +68,12 @@ async def global_exception_handler(request, exc):
 
 if __name__ == "__main__":
     import uvicorn
+    import os
+    
+    port = int(os.getenv("PORT", 8000))
     uvicorn.run(
         "src.main:app",
         host="0.0.0.0",
-        port=3000,
+        port=port,
         reload=settings.DEBUG,
     )
