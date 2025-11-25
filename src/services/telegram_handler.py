@@ -4,6 +4,8 @@ from typing import Dict, Any, Optional
 from src.core.config import settings
 from src.core.logging import get_logger
 from src.services.telegram_client import TelegramClient
+from src.services.intent_detector import IntentDetector
+from src.services.project_intake import ProjectIntakeFlow
 
 logger = get_logger(__name__)
 
@@ -16,6 +18,7 @@ class TelegramHandler:
     
     def __init__(self):
         self.telegram_client = TelegramClient(settings.TELEGRAM_BOT_TOKEN)
+        self.intent_detector = IntentDetector()
     
     async def process_update(self, update: Dict[str, Any]):
         """Process incoming Telegram update"""
@@ -62,14 +65,51 @@ class TelegramHandler:
             
             # Handle commands
             if text.startswith("/"):
-                await self.handle_command(chat_id, text)
+                await self.handle_command(chat_id, text, conversation)
                 return
             
-            # For now, just acknowledge
-            await self.telegram_client.send_message(
-                chat_id=chat_id,
-                text="Message received! Full bot functionality coming soon.",
+            # Check if user is in project intake flow
+            current_stage = ProjectIntakeFlow.get_current_stage(telegram_user_id)
+            if current_stage:
+                next_prompt, is_complete = ProjectIntakeFlow.process_response(
+                    telegram_user_id, text
+                )
+                await self.telegram_client.send_message(
+                    chat_id=chat_id,
+                    text=next_prompt,
+                    parse_mode="Markdown",
+                )
+                return
+            
+            # Detect intent and respond
+            intent = self.intent_detector.detect_intent(text)
+            
+            logger.info(
+                "Intent detected",
+                intent=intent.name,
+                confidence=intent.confidence,
+                category=intent.category,
             )
+            
+            # Use canned response if available
+            if intent.canned_response and intent.confidence >= 0.7:
+                await self.telegram_client.send_message(
+                    chat_id=chat_id,
+                    text=intent.canned_response,
+                    parse_mode="Markdown",
+                )
+            else:
+                # Low confidence or no canned response - use fallback
+                await self.telegram_client.send_message(
+                    chat_id=chat_id,
+                    text=(
+                        "I'm not quite sure how to answer that. Let me connect you with our team!\n\n"
+                        "You can also:\n"
+                        "• Use the buttons below to navigate\n"
+                        "• Type specific questions about our services\n"
+                        "• Start a project with 🚀 button"
+                    ),
+                )
             
         except Exception as e:
             logger.error("Error handling message", error=str(e), exc_info=True)
@@ -146,28 +186,28 @@ class TelegramHandler:
             
             # Handle different actions
             if data == "action:start_project":
-                await self.telegram_client.send_message(
-                    chat_id=chat_id,
-                    text="📋 Project intake flow coming soon! Please describe your project.",
-                )
+                await self.start_project_intake(chat_id)
             elif data == "action:ask_questions":
                 await self.telegram_client.send_message(
                     chat_id=chat_id,
-                    text="💬 Ask me anything about our services!",
+                    text=(
+                        "💬 *Ask me anything!*\n\n"
+                        "Try asking about:\n"
+                        "• DevOps & CI/CD\n"
+                        "• Cloud architecture (AWS, Azure, GCP)\n"
+                        "• Kubernetes & containers\n"
+                        "• Pricing & timeline\n"
+                        "• Our process & methodology\n\n"
+                        "Just type your question!"
+                    ),
+                    parse_mode="Markdown",
                 )
             elif data == "action:services":
+                # Use intent detector's comprehensive services response
+                services_intent = self.intent_detector.detect_intent("what services do you offer")
                 await self.telegram_client.send_message(
                     chat_id=chat_id,
-                    text=(
-                        "📚 *Our Services:*\n\n"
-                        "• DevOps & CI/CD Pipeline Setup\n"
-                        "• Cloud Architecture (AWS, Azure, GCP)\n"
-                        "• Kubernetes & Container Orchestration\n"
-                        "• Infrastructure as Code\n"
-                        "• Custom Software Development\n"
-                        "• System Integration\n\n"
-                        "Visit: dev2production.tech"
-                    ),
+                    text=services_intent.canned_response,
                     parse_mode="Markdown",
                 )
             elif data == "action:escalate":
@@ -178,3 +218,14 @@ class TelegramHandler:
             
         except Exception as e:
             logger.error("Error handling callback query", error=str(e), exc_info=True)
+    
+    async def start_project_intake(self, chat_id: int):
+        """Start project intake flow for user"""
+        # Note: Using chat_id as user_id for simplicity
+        prompt = ProjectIntakeFlow.start_intake(chat_id)
+        
+        await self.telegram_client.send_message(
+            chat_id=chat_id,
+            text=prompt,
+            parse_mode="Markdown",
+        )
