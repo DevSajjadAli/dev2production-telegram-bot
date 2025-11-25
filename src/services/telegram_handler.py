@@ -67,7 +67,7 @@ class TelegramHandler:
             
             # Handle commands
             if text.startswith("/"):
-                await self.handle_command(chat_id, text, conversation)
+                await self.handle_command(chat_id, text)
                 return
             
             # Check if user is in project intake flow
