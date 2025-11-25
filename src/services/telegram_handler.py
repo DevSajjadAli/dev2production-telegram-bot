@@ -6,6 +6,7 @@ from src.core.logging import get_logger
 from src.services.telegram_client import TelegramClient
 from src.services.intent_detector import IntentDetector
 from src.services.project_intake import ProjectIntakeFlow
+from src.services.llm_adapter import LLMAdapter, ConversationContextManager
 
 logger = get_logger(__name__)
 
@@ -19,6 +20,7 @@ class TelegramHandler:
     def __init__(self):
         self.telegram_client = TelegramClient(settings.TELEGRAM_BOT_TOKEN)
         self.intent_detector = IntentDetector()
+        self.llm_adapter = LLMAdapter()
     
     async def process_update(self, update: Dict[str, Any]):
         """Process incoming Telegram update"""
@@ -93,22 +95,38 @@ class TelegramHandler:
             
             # Use canned response if available
             if intent.canned_response and intent.confidence >= 0.7:
+                response_text = intent.canned_response
+                
+                # Add to conversation history
+                ConversationContextManager.add_message(telegram_user_id, "user", text)
+                ConversationContextManager.add_message(telegram_user_id, "assistant", response_text)
+                
                 await self.telegram_client.send_message(
                     chat_id=chat_id,
-                    text=intent.canned_response,
+                    text=response_text,
                     parse_mode="Markdown",
                 )
             else:
-                # Low confidence or no canned response - use fallback
+                # Low confidence or no canned response - use LLM
+                logger.info("Using LLM for response", intent=intent.name)
+                
+                # Get conversation history
+                history = ConversationContextManager.get_history(telegram_user_id)
+                
+                # Generate LLM response
+                llm_response = await self.llm_adapter.generate_response(
+                    user_message=text,
+                    conversation_history=history,
+                )
+                
+                # Add to conversation history
+                ConversationContextManager.add_message(telegram_user_id, "user", text)
+                ConversationContextManager.add_message(telegram_user_id, "assistant", llm_response)
+                
                 await self.telegram_client.send_message(
                     chat_id=chat_id,
-                    text=(
-                        "I'm not quite sure how to answer that. Let me connect you with our team!\n\n"
-                        "You can also:\n"
-                        "• Use the buttons below to navigate\n"
-                        "• Type specific questions about our services\n"
-                        "• Start a project with 🚀 button"
-                    ),
+                    text=llm_response,
+                    parse_mode="Markdown",
                 )
             
         except Exception as e:
@@ -121,6 +139,12 @@ class TelegramHandler:
             await self.handle_start_command(chat_id)
         elif command == "/help":
             await self.handle_help_command(chat_id)
+        elif command == "/clear":
+            ConversationContextManager.clear_history(chat_id)
+            await self.telegram_client.send_message(
+                chat_id=chat_id,
+                text="✨ Conversation history cleared! Starting fresh.",
+            )
         else:
             await self.telegram_client.send_message(
                 chat_id=chat_id,
@@ -158,12 +182,14 @@ class TelegramHandler:
         help_text = (
             "🤖 *Bot Commands*\n\n"
             "/start - Start conversation\n"
-            "/help - Show this help message\n\n"
+            "/help - Show this help message\n"
+            "/clear - Clear conversation history\n\n"
             "*What I can do:*\n"
             "• Answer questions about DevOps & Cloud\n"
             "• Help you start a new project\n"
             "• Connect you with our team\n"
-            "• Provide pricing information"
+            "• Provide pricing information\n"
+            "• Remember our conversation context"
         )
         
         await self.telegram_client.send_message(
