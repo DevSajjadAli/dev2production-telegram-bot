@@ -7,6 +7,8 @@ from src.services.telegram_client import TelegramClient
 from src.services.intent_detector import IntentDetector
 from src.services.project_intake import ProjectIntakeFlow
 from src.services.llm_adapter import LLMAdapter, ConversationContextManager
+from src.services.message_analyzer import MessageAnalyzer
+from src.services.alert_notifier import AlertNotifier
 
 logger = get_logger(__name__)
 
@@ -21,6 +23,8 @@ class TelegramHandler:
         self.telegram_client = TelegramClient(settings.TELEGRAM_BOT_TOKEN)
         self.intent_detector = IntentDetector()
         self.llm_adapter = LLMAdapter()
+        self.message_analyzer = MessageAnalyzer()
+        self.alert_notifier = AlertNotifier(self.telegram_client)
     
     async def process_update(self, update: Dict[str, Any]):
         """Process incoming Telegram update"""
@@ -43,6 +47,8 @@ class TelegramHandler:
             chat_id = message["chat"]["id"]
             telegram_user_id = message["from"]["id"]
             username = message["from"].get("username")
+            first_name = message["from"].get("first_name", "")
+            last_name = message["from"].get("last_name", "")
             text = message.get("text", "")
             message_id = message["message_id"]
             
@@ -50,8 +56,17 @@ class TelegramHandler:
                 "Processing message",
                 chat_id=chat_id,
                 user_id=telegram_user_id,
-                text=text[:50],
+                text=text[:50] if text else "[no text]",
             )
+            
+            # Prepare user info for analyzer
+            user_info = {
+                "user_id": telegram_user_id,
+                "username": username,
+                "first_name": first_name,
+                "last_name": last_name,
+                "chat_id": chat_id,
+            }
             
             # Track conversation in memory
             if telegram_user_id not in conversations:
@@ -65,6 +80,27 @@ class TelegramHandler:
                 "message_id": message_id
             })
             
+            # Analyze message for important events
+            conversation_history = ConversationContextManager.get_history(telegram_user_id)
+            alerts = self.message_analyzer.analyze_message(
+                message=message,
+                user_info=user_info,
+                conversation_context=conversation_history
+            )
+            
+            # Send alerts to admin if any high-priority events detected
+            if alerts:
+                high_priority_alerts = [a for a in alerts if a.severity == "high"]
+                for alert in high_priority_alerts:
+                    await self.alert_notifier.send_alert(alert)
+                
+                logger.info(
+                    "Alerts generated",
+                    count=len(alerts),
+                    high_priority=len(high_priority_alerts),
+                    user_id=telegram_user_id
+                )
+            
             # Handle commands
             if text.startswith("/"):
                 await self.handle_command(chat_id, text)
@@ -76,6 +112,15 @@ class TelegramHandler:
                 next_prompt, is_complete = ProjectIntakeFlow.process_response(
                     telegram_user_id, text
                 )
+                
+                # If intake completed, send alert to admin
+                if is_complete:
+                    project_data = ProjectIntakeFlow.get_project_data(telegram_user_id)
+                    await self.alert_notifier.send_project_completion_alert(
+                        project_data=project_data,
+                        user_info=user_info
+                    )
+                
                 await self.telegram_client.send_message(
                     chat_id=chat_id,
                     text=next_prompt,
@@ -237,9 +282,42 @@ class TelegramHandler:
                     parse_mode="Markdown",
                 )
             elif data == "action:escalate":
+                # Notify admin that user wants human support
+                user_info = {
+                    "user_id": callback_query["from"]["id"],
+                    "username": callback_query["from"].get("username"),
+                    "first_name": callback_query["from"].get("first_name", ""),
+                    "last_name": callback_query["from"].get("last_name", ""),
+                    "chat_id": chat_id,
+                }
+                
+                from src.services.message_analyzer import AlertEvent
+                from datetime import datetime
+                
+                human_request_alert = AlertEvent(
+                    event_type="HUMAN_REQUEST",
+                    severity="high",
+                    description="User clicked 'Talk to Human' button",
+                    extracted_data={"source": "inline_button"},
+                    user_info=user_info,
+                    message_text="[User requested human support via button]",
+                    timestamp=datetime.utcnow().isoformat()
+                )
+                
+                await self.alert_notifier.send_alert(human_request_alert)
+                
                 await self.telegram_client.send_message(
                     chat_id=chat_id,
-                    text="👤 Connecting you to our team... (Feature coming soon!)",
+                    text=(
+                        "👤 *Connecting you to our team...*\n\n"
+                        "Our team has been notified and will reach out to you shortly!\n\n"
+                        "Meanwhile, feel free to:\n"
+                        "• Share your contact info (email/phone)\n"
+                        "• Tell us about your project\n"
+                        "• Ask any questions you have\n\n"
+                        "We typically respond within a few hours during business hours."
+                    ),
+                    parse_mode="Markdown",
                 )
             
         except Exception as e:

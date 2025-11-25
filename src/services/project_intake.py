@@ -188,3 +188,30 @@ class ProjectIntakeFlow:
         )
         
         return summary
+    
+    @classmethod
+    def get_project_data(cls, user_id: int) -> Dict[str, Any]:
+        """
+        Retrieve completed project intake data for a user.
+        
+        Args:
+            user_id: The Telegram user ID
+            
+        Returns:
+            Dictionary containing project data
+        """
+        intake = cls.active_intakes.get(user_id, {})
+        data = intake.get("data", {})
+        
+        if not data:
+            return {}
+        
+        return {
+            "project_type": data.get("project_type", "Not specified"),
+            "project_description": data.get("project_description", "Not specified"),
+            "timeline": data.get("timeline", "Not specified"),
+            "budget": data.get("budget", "Not specified"),
+            "technical_requirements": data.get("technical_requirements", "Not specified"),
+            "contact_info": data.get("contact_info", "Not specified"),
+            "stage": intake.get("stage", ProjectStage.COMPLETE).value if "stage" in intake else "complete",
+        }
