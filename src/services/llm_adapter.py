@@ -1,4 +1,4 @@
-"""LongCat.chat LLM integration"""
+"""Google Gemini LLM integration"""
 import httpx
 from typing import Optional, List, Dict, Any
 from tenacity import retry, stop_after_attempt, wait_exponential
@@ -10,14 +10,15 @@ logger = get_logger(__name__)
 
 
 class LLMAdapter:
-    """Adapter for LongCat.chat LLM API"""
+    """Adapter for Google Gemini API"""
     
     def __init__(self):
-        self.api_key = settings.LONGCAT_API_KEY
-        self.api_url = settings.LONGCAT_API_URL
-        self.model = settings.LONGCAT_MODEL
-        self.max_tokens = settings.LONGCAT_MAX_TOKENS
-        self.temperature = settings.LONGCAT_TEMPERATURE
+        self.api_key = settings.GEMINI_API_KEY
+        self.base_url = settings.GEMINI_BASE_URL
+        self.model = settings.GEMINI_MODEL
+        self.max_tokens = settings.GEMINI_MAX_TOKENS
+        self.temperature = settings.GEMINI_TEMPERATURE
+        self.timeout = settings.GEMINI_TIMEOUT
         
         self.system_prompt = self._build_system_prompt()
     
@@ -80,37 +81,42 @@ Dev2Production specializes in:
             Generated response text
         """
         if not self.api_key:
-            logger.warning("LongCat API key not configured")
+            logger.warning("Gemini API key not configured")
             return self._fallback_response()
         
         try:
-            messages = self._build_messages(user_message, conversation_history)
+            # Build prompt with conversation context
+            prompt = self._build_gemini_prompt(user_message, conversation_history)
             
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            # Gemini API endpoint
+            api_url = f"{self.base_url}/models/{self.model}:generateContent?key={self.api_key}"
+            
+            async with httpx.AsyncClient(timeout=float(self.timeout)) as client:
                 response = await client.post(
-                    self.api_url,
+                    api_url,
                     headers={
-                        "Authorization": f"Bearer {self.api_key}",
                         "Content-Type": "application/json",
                     },
                     json={
-                        "model": self.model,
-                        "messages": messages,
-                        "max_tokens": self.max_tokens,
-                        "temperature": self.temperature,
+                        "contents": [{
+                            "parts": [{"text": prompt}]
+                        }],
+                        "generationConfig": {
+                            "temperature": self.temperature,
+                            "maxOutputTokens": self.max_tokens,
+                        },
                     },
                 )
                 
                 response.raise_for_status()
                 data = response.json()
                 
-                # Extract response from API response
-                # Note: Adjust based on actual LongCat API response format
-                generated_text = data["choices"][0]["message"]["content"]
+                # Extract response from Gemini API response
+                generated_text = data["candidates"][0]["content"]["parts"][0]["text"]
                 
                 logger.info(
-                    "LLM response generated",
-                    tokens=data.get("usage", {}).get("total_tokens", 0),
+                    "Gemini response generated",
+                    model=self.model,
                 )
                 
                 return generated_text
@@ -123,27 +129,27 @@ Dev2Production specializes in:
             logger.error("LLM generation error", error=str(e), exc_info=True)
             return self._fallback_response()
     
-    def _build_messages(
+    def _build_gemini_prompt(
         self,
         user_message: str,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-    ) -> List[Dict[str, str]]:
-        """Build messages array for API request"""
-        messages = [
-            {"role": "system", "content": self.system_prompt}
-        ]
+    ) -> str:
+        """Build prompt for Gemini API (combines system prompt, history, and user message)"""
+        prompt_parts = [self.system_prompt, "\n\n---\n\n"]
         
-        # Add conversation history (limit to last 10 messages to stay under token limit)
+        # Add conversation history (limit to last 6 messages for context)
         if conversation_history:
-            messages.extend(conversation_history[-10:])
+            prompt_parts.append("**Conversation History:**\n")
+            for msg in conversation_history[-6:]:
+                role = "User" if msg["role"] == "user" else "Assistant"
+                prompt_parts.append(f"{role}: {msg['content']}\n")
+            prompt_parts.append("\n")
         
         # Add current user message
-        messages.append({
-            "role": "user",
-            "content": user_message,
-        })
+        prompt_parts.append(f"**Current User Message:**\n{user_message}\n\n")
+        prompt_parts.append("**Your Response:**")
         
-        return messages
+        return "".join(prompt_parts)
     
     def _fallback_response(self) -> str:
         """Fallback response when LLM is unavailable"""
@@ -154,10 +160,10 @@ Dev2Production specializes in:
     
     async def check_quota(self) -> Dict[str, Any]:
         """
-        Check LLM API quota/usage
+        Check Gemini API status
         
         Returns:
-            Dict with quota information
+            Dict with status information
         """
         if not self.api_key:
             return {
@@ -165,25 +171,11 @@ Dev2Production specializes in:
                 "message": "API key not set",
             }
         
-        try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                # Adjust endpoint based on actual LongCat API
-                response = await client.get(
-                    f"{self.api_url}/usage",
-                    headers={
-                        "Authorization": f"Bearer {self.api_key}",
-                    },
-                )
-                
-                response.raise_for_status()
-                return response.json()
-                
-        except Exception as e:
-            logger.error("Quota check failed", error=str(e))
-            return {
-                "status": "error",
-                "message": str(e),
-            }
+        return {
+            "status": "configured",
+            "model": self.model,
+            "message": "Gemini API ready",
+        }
 
 
 class ConversationContextManager:

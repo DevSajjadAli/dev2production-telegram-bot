@@ -23,12 +23,13 @@ class Settings(BaseSettings):
     TELEGRAM_WEBHOOK_URL: str = Field(...)
     AGENT_GROUP_CHAT_ID: Optional[int] = Field(default=None)
     
-    # LongCat API (optional for now)
-    LONGCAT_API_KEY: Optional[str] = Field(default=None)
-    LONGCAT_BASE_URL: str = Field(default="https://api.longcat.chat/v1")
-    LONGCAT_MODEL: str = Field(default="gpt-4o-mini")
-    LONGCAT_MAX_TOKENS: int = Field(default=500)
-    LONGCAT_TIMEOUT: int = Field(default=30)
+    # Google Gemini API
+    GEMINI_API_KEY: Optional[str] = Field(default=None)
+    GEMINI_BASE_URL: str = Field(default="https://generativelanguage.googleapis.com/v1beta")
+    GEMINI_MODEL: str = Field(default="gemini-1.5-flash")  # Cost-effective model
+    GEMINI_MAX_TOKENS: int = Field(default=500)
+    GEMINI_TIMEOUT: int = Field(default=30)
+    GEMINI_TEMPERATURE: float = Field(default=0.7)
     
     # Rate Limiting
     RATE_LIMIT_PER_HOUR: int = Field(default=60)
