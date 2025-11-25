@@ -43,6 +43,7 @@ Dev2Production specializes in:
 3. Guide users through project inquiries
 4. Be professional yet friendly
 5. Use emojis sparingly but appropriately
+6. Generate contextual quick-action buttons to help users navigate
 
 **Tone:**
 - Professional and knowledgeable
@@ -55,6 +56,27 @@ Dev2Production specializes in:
 - Don't make up pricing - direct to consultation
 - For complex technical questions, suggest talking to team
 - Keep responses under 300 words unless detailed explanation needed
+
+**Interactive Buttons:**
+When appropriate, suggest 2-4 relevant quick-action buttons at the END of your response using this EXACT format:
+
+[BUTTONS]
+{"text": "Button Label", "action": "button_action_id"}
+{"text": "Another Button", "action": "another_action"}
+[/BUTTONS]
+
+Button Guidelines:
+- Use when user needs to make a choice
+- Provide logical next steps
+- Keep labels short (2-4 words)
+- Common actions: view_pricing, start_project, schedule_call, learn_more_[topic], contact_team, view_case_studies, compare_services
+- Always include emoji in button text
+- Don't use buttons for simple yes/no - use for navigation/actions
+
+Examples:
+- After explaining DevOps: Buttons for "💰 View Pricing", "🚀 Start Project", "📞 Schedule Call"
+- After cloud discussion: "☁️ AWS Details", "☁️ Azure Details", "☁️ GCP Details", "💬 Compare Options"
+- After service overview: "📋 See Case Studies", "💵 Get Quote", "👤 Talk to Expert"
 
 **Contact:**
 - Website: dev2production.tech
@@ -117,6 +139,7 @@ Dev2Production specializes in:
                 logger.info(
                     "Gemini response generated",
                     model=self.model,
+                    has_buttons="[BUTTONS]" in generated_text,
                 )
                 
                 return generated_text

@@ -168,10 +168,14 @@ class TelegramHandler:
                 ConversationContextManager.add_message(telegram_user_id, "user", text)
                 ConversationContextManager.add_message(telegram_user_id, "assistant", llm_response)
                 
+                # Parse response for buttons
+                response_text, buttons = self._parse_llm_response(llm_response)
+                
                 await self.telegram_client.send_message(
                     chat_id=chat_id,
-                    text=llm_response,
+                    text=response_text,
                     parse_mode="Markdown",
+                    reply_markup=buttons,
                 )
             
         except Exception as e:
@@ -258,6 +262,9 @@ class TelegramHandler:
             # Handle different actions
             if data == "action:start_project":
                 await self.start_project_intake(chat_id)
+            elif data.startswith("ai_action:"):
+                # Handle AI-generated button actions
+                await self.handle_ai_action(chat_id, data, callback_query)
             elif data == "action:ask_questions":
                 await self.telegram_client.send_message(
                     chat_id=chat_id,
@@ -332,4 +339,196 @@ class TelegramHandler:
             chat_id=chat_id,
             text=prompt,
             parse_mode="Markdown",
+        )
+    
+    def _parse_llm_response(self, response: str) -> tuple[str, Optional[Dict]]:
+        """Parse LLM response to extract buttons and clean text"""
+        import re
+        import json
+        
+        # Check if response contains buttons
+        button_pattern = r'\[BUTTONS\]\s*(.+?)\s*\[/BUTTONS\]'
+        match = re.search(button_pattern, response, re.DOTALL)
+        
+        if not match:
+            return response, None
+        
+        # Extract button JSON lines
+        button_section = match.group(1)
+        clean_text = response[:match.start()].strip()
+        
+        try:
+            # Parse button lines
+            buttons = []
+            for line in button_section.strip().split('\n'):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    button_data = json.loads(line)
+                    if 'text' in button_data and 'action' in button_data:
+                        buttons.append({
+                            "text": button_data['text'],
+                            "callback_data": f"ai_action:{button_data['action']}"
+                        })
+                except json.JSONDecodeError:
+                    continue
+            
+            if not buttons:
+                return response, None
+            
+            # Create inline keyboard (2 buttons per row)
+            keyboard_rows = []
+            for i in range(0, len(buttons), 2):
+                row = buttons[i:i+2]
+                keyboard_rows.append(row)
+            
+            keyboard = {"inline_keyboard": keyboard_rows}
+            
+            logger.info("Parsed AI-generated buttons", count=len(buttons))
+            return clean_text, keyboard
+            
+        except Exception as e:
+            logger.error("Failed to parse buttons", error=str(e))
+            return response, None
+    
+    async def handle_ai_action(self, chat_id: int, action_data: str, callback_query: Dict[str, Any]):
+        """Handle AI-generated button actions"""
+        # Extract action identifier
+        action = action_data.replace("ai_action:", "")
+        
+        logger.info("Handling AI action", action=action, chat_id=chat_id)
+        
+        # Map common actions
+        action_handlers = {
+            "view_pricing": self._handle_pricing_request,
+            "start_project": lambda cid: self.start_project_intake(cid),
+            "schedule_call": self._handle_schedule_call,
+            "contact_team": self._handle_contact_team,
+            "view_case_studies": self._handle_case_studies,
+        }
+        
+        # Check for specific handler
+        if action in action_handlers:
+            await action_handlers[action](chat_id)
+        elif action.startswith("learn_more_"):
+            # Extract topic
+            topic = action.replace("learn_more_", "").replace("_", " ")
+            await self._handle_learn_more(chat_id, topic)
+        else:
+            # Generic handler - treat as natural language query
+            user_query = action.replace("_", " ")
+            
+            # Get conversation history
+            telegram_user_id = callback_query["from"]["id"]
+            history = ConversationContextManager.get_history(telegram_user_id)
+            
+            # Generate response
+            llm_response = await self.llm_adapter.generate_response(
+                user_message=user_query,
+                conversation_history=history,
+            )
+            
+            # Parse and send
+            response_text, buttons = self._parse_llm_response(llm_response)
+            await self.telegram_client.send_message(
+                chat_id=chat_id,
+                text=response_text,
+                parse_mode="Markdown",
+                reply_markup=buttons,
+            )
+    
+    async def _handle_pricing_request(self, chat_id: int):
+        """Handle pricing inquiry"""
+        pricing_text = (
+            "💰 **Pricing Overview**\n\n"
+            "Our pricing is project-based and depends on:\n"
+            "• Scope and complexity\n"
+            "• Timeline requirements\n"
+            "• Technology stack\n"
+            "• Team size needed\n\n"
+            "**Typical Ranges:**\n"
+            "• Small projects: $2,000 - $10,000\n"
+            "• Medium projects: $10,000 - $50,000\n"
+            "• Enterprise projects: $50,000+\n\n"
+            "📞 **Get Accurate Quote:**\n"
+            "Let's discuss your specific needs for a detailed estimate!"
+        )
+        
+        keyboard = {
+            "inline_keyboard": [
+                [{"text": "🚀 Start Project Intake", "callback_data": "action:start_project"}],
+                [{"text": "👤 Talk to Expert", "callback_data": "action:escalate"}],
+            ]
+        }
+        
+        await self.telegram_client.send_message(
+            chat_id=chat_id,
+            text=pricing_text,
+            parse_mode="Markdown",
+            reply_markup=keyboard,
+        )
+    
+    async def _handle_schedule_call(self, chat_id: int):
+        """Handle call scheduling request"""
+        await self.telegram_client.send_message(
+            chat_id=chat_id,
+            text=(
+                "📞 **Schedule a Consultation**\n\n"
+                "Great! Let's set up a call.\n\n"
+                "Please share:\n"
+                "• Your preferred date/time\n"
+                "• Your timezone\n"
+                "• Your phone number or email\n\n"
+                "Our team will confirm the appointment within a few hours!"
+            ),
+            parse_mode="Markdown",
+        )
+    
+    async def _handle_contact_team(self, chat_id: int):
+        """Handle contact team request"""
+        await self.telegram_client.send_message(
+            chat_id=chat_id,
+            text=(
+                "👥 **Contact Our Team**\n\n"
+                "📧 **Email:** info@dev2production.tech\n"
+                "🌐 **Website:** dev2production.tech\n"
+                "💬 **Telegram:** @Dev2Productiontech\n\n"
+                "Or simply share your contact details here and we'll reach out!"
+            ),
+            parse_mode="Markdown",
+        )
+    
+    async def _handle_case_studies(self, chat_id: int):
+        """Handle case studies request"""
+        await self.telegram_client.send_message(
+            chat_id=chat_id,
+            text=(
+                "📋 **Success Stories**\n\n"
+                "🏆 **Enterprise CI/CD Transformation**\n"
+                "Reduced deployment time by 80% for Fortune 500 client\n\n"
+                "☁️ **Multi-Cloud Migration**\n"
+                "Migrated 50+ services to AWS/Azure hybrid architecture\n\n"
+                "🔒 **Security & Compliance**\n"
+                "Achieved SOC 2 compliance for fintech startup\n\n"
+                "🌐 **Visit our website for detailed case studies!**\n"
+                "dev2production.tech"
+            ),
+            parse_mode="Markdown",
+        )
+    
+    async def _handle_learn_more(self, chat_id: int, topic: str):
+        """Handle learn more about topic"""
+        # Treat as natural language query
+        llm_response = await self.llm_adapter.generate_response(
+            user_message=f"Tell me more about {topic}",
+            conversation_history=[],
+        )
+        
+        response_text, buttons = self._parse_llm_response(llm_response)
+        await self.telegram_client.send_message(
+            chat_id=chat_id,
+            text=response_text,
+            parse_mode="Markdown",
+            reply_markup=buttons,
         )
