@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     
     # Google Gemini API
     GEMINI_API_KEY: Optional[str] = Field(default=None)
-    GEMINI_BASE_URL: str = Field(default="https://generativelanguage.googleapis.com/v1beta")
+    GEMINI_BASE_URL: str = Field(default="https://generativelanguage.googleapis.com/v1")
     GEMINI_MODEL: str = Field(default="gemini-1.5-flash")  # Cost-effective model
     GEMINI_MAX_TOKENS: int = Field(default=500)
     GEMINI_TIMEOUT: int = Field(default=30)
