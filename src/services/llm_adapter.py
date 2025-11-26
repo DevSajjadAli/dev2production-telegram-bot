@@ -1,4 +1,4 @@
-"""Google Gemini LLM integration"""
+"""LLM integration with LongCat.chat (primary) and Google Gemini (fallback)"""
 import httpx
 from typing import Optional, List, Dict, Any
 from tenacity import retry, stop_after_attempt, wait_exponential
@@ -10,15 +10,24 @@ logger = get_logger(__name__)
 
 
 class LLMAdapter:
-    """Adapter for Google Gemini API"""
+    """Adapter for LLM providers with automatic fallback"""
     
     def __init__(self):
-        self.api_key = settings.GEMINI_API_KEY
-        self.base_url = settings.GEMINI_BASE_URL
-        self.model = settings.GEMINI_MODEL
-        self.max_tokens = settings.GEMINI_MAX_TOKENS
-        self.temperature = settings.GEMINI_TEMPERATURE
-        self.timeout = settings.GEMINI_TIMEOUT
+        # LongCat.chat (Primary)
+        self.longcat_api_key = settings.LONGCAT_API_KEY
+        self.longcat_base_url = settings.LONGCAT_BASE_URL
+        self.longcat_model = settings.LONGCAT_MODEL
+        self.longcat_max_tokens = settings.LONGCAT_MAX_TOKENS
+        self.longcat_temperature = settings.LONGCAT_TEMPERATURE
+        self.longcat_timeout = settings.LONGCAT_TIMEOUT
+        
+        # Gemini (Fallback)
+        self.gemini_api_key = settings.GEMINI_API_KEY
+        self.gemini_base_url = settings.GEMINI_BASE_URL
+        self.gemini_model = settings.GEMINI_MODEL
+        self.gemini_max_tokens = settings.GEMINI_MAX_TOKENS
+        self.gemini_temperature = settings.GEMINI_TEMPERATURE
+        self.gemini_timeout = settings.GEMINI_TIMEOUT
         
         self.system_prompt = self._build_system_prompt()
     
@@ -93,7 +102,8 @@ Examples:
         conversation_history: Optional[List[Dict[str, str]]] = None,
     ) -> str:
         """
-        Generate response from LLM
+        Generate response from LLM with automatic fallback
+        Tries: LongCat.chat -> Gemini -> Fallback message
         
         Args:
             user_message: Current user message
@@ -102,65 +112,149 @@ Examples:
         Returns:
             Generated response text
         """
-        if not self.api_key:
-            logger.warning("Gemini API key not configured")
-            return self._fallback_response()
+        # Try LongCat.chat first
+        if self.longcat_api_key:
+            try:
+                logger.info("Attempting LongCat.chat API")
+                response = await self._generate_with_longcat(user_message, conversation_history)
+                logger.info("LongCat.chat response successful")
+                return response
+            except Exception as e:
+                logger.warning(f"LongCat.chat failed: {str(e)}, falling back to Gemini")
         
-        try:
-            # Build prompt with conversation context
-            prompt = self._build_gemini_prompt(user_message, conversation_history)
-            
-            # Gemini API endpoint
-            api_url = f"{self.base_url}/models/{self.model}:generateContent?key={self.api_key}"
-            
-            async with httpx.AsyncClient(timeout=float(self.timeout)) as client:
-                response = await client.post(
-                    api_url,
-                    headers={
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "contents": [{
-                            "parts": [{"text": prompt}]
-                        }],
-                        "generationConfig": {
-                            "temperature": self.temperature,
-                            "maxOutputTokens": self.max_tokens,
+        # Fallback to Gemini
+        if self.gemini_api_key:
+            try:
+                logger.info("Attempting Gemini API (fallback)")
+                response = await self._generate_with_gemini(user_message, conversation_history)
+                logger.info("Gemini response successful")
+                return response
+            except Exception as e:
+                logger.error(f"Gemini also failed: {str(e)}")
+        
+        # Both failed - return fallback
+        logger.error("All LLM providers failed, using fallback response")
+        return self._fallback_response()
+    
+    async def _generate_with_longcat(
+        self,
+        user_message: str,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+    ) -> str:
+        """Generate response using LongCat.chat API (OpenAI-compatible)"""
+        # Try multiple possible endpoint formats
+        possible_endpoints = [
+            f"{self.longcat_base_url}/v1/chat/completions",
+            f"{self.longcat_base_url}/chat/completions",
+            f"https://api.longcat.chat/v1/chat/completions",
+        ]
+        
+        # Build messages array
+        messages = [{"role": "system", "content": self.system_prompt}]
+        
+        # Add conversation history
+        if conversation_history:
+            for msg in conversation_history[-6:]:
+                messages.append({
+                    "role": msg["role"],
+                    "content": msg["content"]
+                })
+        
+        # Add current message
+        messages.append({"role": "user", "content": user_message})
+        
+        last_error = None
+        
+        for api_url in possible_endpoints:
+            try:
+                async with httpx.AsyncClient(timeout=float(self.longcat_timeout)) as client:
+                    response = await client.post(
+                        api_url,
+                        headers={
+                            "Authorization": f"Bearer {self.longcat_api_key}",
+                            "Content-Type": "application/json",
                         },
+                        json={
+                            "model": self.longcat_model,
+                            "messages": messages,
+                            "temperature": self.longcat_temperature,
+                            "max_tokens": self.longcat_max_tokens,
+                        },
+                    )
+                    
+                    if response.status_code == 404:
+                        last_error = f"404 at {api_url}"
+                        continue
+                    
+                    response.raise_for_status()
+                    data = response.json()
+                    
+                    # Extract response from OpenAI-compatible format
+                    generated_text = data["choices"][0]["message"]["content"]
+                    
+                    logger.info(
+                        "LongCat response generated",
+                        model=self.longcat_model,
+                        endpoint=api_url,
+                        has_buttons="[BUTTONS]" in generated_text,
+                    )
+                    
+                    return generated_text
+                    
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code != 404:
+                    raise
+                last_error = f"HTTP {e.response.status_code} at {api_url}"
+                continue
+            except Exception as e:
+                last_error = str(e)
+                continue
+        
+        # All endpoints failed
+        raise Exception(f"All LongCat endpoints failed. Last error: {last_error}")
+    
+    async def _generate_with_gemini(
+        self,
+        user_message: str,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+    ) -> str:
+        """Generate response using Gemini API"""
+        # Build prompt with conversation context
+        prompt = self._build_gemini_prompt(user_message, conversation_history)
+        
+        # Gemini API endpoint
+        api_url = f"{self.gemini_base_url}/models/{self.gemini_model}:generateContent?key={self.gemini_api_key}"
+        
+        async with httpx.AsyncClient(timeout=float(self.gemini_timeout)) as client:
+            response = await client.post(
+                api_url,
+                headers={
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "contents": [{
+                        "parts": [{"text": prompt}]
+                    }],
+                    "generationConfig": {
+                        "temperature": self.gemini_temperature,
+                        "maxOutputTokens": self.gemini_max_tokens,
                     },
-                )
-                
-                response.raise_for_status()
-                data = response.json()
-                
-                # Extract response from Gemini API response
-                generated_text = data["candidates"][0]["content"]["parts"][0]["text"]
-                
-                logger.info(
-                    "Gemini response generated",
-                    model=self.model,
-                    has_buttons="[BUTTONS]" in generated_text,
-                )
-                
-                return generated_text
-                
-        except httpx.HTTPError as e:
-            logger.error(
-                "LLM API HTTP error", 
-                error=str(e),
-                status_code=getattr(e.response, 'status_code', None) if hasattr(e, 'response') else None,
-                response_text=e.response.text if hasattr(e, 'response') else None,
-                exc_info=True
+                },
             )
-            return self._fallback_response()
-        
-        except KeyError as e:
-            logger.error("LLM response format error - missing expected key", error=str(e), exc_info=True)
-            return self._fallback_response()
-        
-        except Exception as e:
-            logger.error("LLM generation error", error=str(e), exc_info=True)
-            return self._fallback_response()
+            
+            response.raise_for_status()
+            data = response.json()
+            
+            # Extract response from Gemini API response
+            generated_text = data["candidates"][0]["content"]["parts"][0]["text"]
+            
+            logger.info(
+                "Gemini response generated",
+                model=self.gemini_model,
+                has_buttons="[BUTTONS]" in generated_text,
+            )
+            
+            return generated_text
     
     def _build_gemini_prompt(
         self,
@@ -199,21 +293,26 @@ Examples:
     
     async def check_quota(self) -> Dict[str, Any]:
         """
-        Check Gemini API status
+        Check LLM providers status
         
         Returns:
             Dict with status information
         """
-        if not self.api_key:
-            return {
-                "status": "unconfigured",
-                "message": "API key not set",
-            }
+        longcat_status = "configured" if self.longcat_api_key else "unconfigured"
+        gemini_status = "configured" if self.gemini_api_key else "unconfigured"
         
         return {
-            "status": "configured",
-            "model": self.model,
-            "message": "Gemini API ready",
+            "primary": {
+                "provider": "LongCat.chat",
+                "status": longcat_status,
+                "model": self.longcat_model if longcat_status == "configured" else None,
+            },
+            "fallback": {
+                "provider": "Google Gemini",
+                "status": gemini_status,
+                "model": self.gemini_model if gemini_status == "configured" else None,
+            },
+            "message": f"Primary: {longcat_status}, Fallback: {gemini_status}",
         }
 
 
