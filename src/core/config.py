@@ -25,9 +25,9 @@ class Settings(BaseSettings):
     
     # LongCat.chat API (Primary)
     LONGCAT_API_KEY: Optional[str] = Field(default=None)
-    LONGCAT_BASE_URL: str = Field(default="https://api.longcat.chat")
-    LONGCAT_MODEL: str = Field(default="gpt-4o-mini")
-    LONGCAT_MAX_TOKENS: int = Field(default=500)
+    LONGCAT_BASE_URL: str = Field(default="https://api.longcat.chat/openai")
+    LONGCAT_MODEL: str = Field(default="LongCat-Flash-Chat")
+    LONGCAT_MAX_TOKENS: int = Field(default=1000)
     LONGCAT_TIMEOUT: int = Field(default=30)
     LONGCAT_TEMPERATURE: float = Field(default=0.7)
     

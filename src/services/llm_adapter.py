@@ -120,7 +120,8 @@ Examples:
                 logger.info("LongCat.chat response successful")
                 return response
             except Exception as e:
-                logger.warning(f"LongCat.chat failed: {str(e)}, falling back to Gemini")
+                logger.warning(f"LongCat.chat failed: {str(e)}", exc_info=True)
+                logger.warning("Falling back to Gemini")
         
         # Fallback to Gemini
         if self.gemini_api_key:
@@ -142,12 +143,8 @@ Examples:
         conversation_history: Optional[List[Dict[str, str]]] = None,
     ) -> str:
         """Generate response using LongCat.chat API (OpenAI-compatible)"""
-        # Try multiple possible endpoint formats
-        possible_endpoints = [
-            f"{self.longcat_base_url}/v1/chat/completions",
-            f"{self.longcat_base_url}/chat/completions",
-            f"https://api.longcat.chat/v1/chat/completions",
-        ]
+        # LongCat uses /openai endpoint with /v1/chat/completions path
+        api_url = f"{self.longcat_base_url}/v1/chat/completions"
         
         # Build messages array
         messages = [{"role": "system", "content": self.system_prompt}]
@@ -163,55 +160,34 @@ Examples:
         # Add current message
         messages.append({"role": "user", "content": user_message})
         
-        last_error = None
-        
-        for api_url in possible_endpoints:
-            try:
-                async with httpx.AsyncClient(timeout=float(self.longcat_timeout)) as client:
-                    response = await client.post(
-                        api_url,
-                        headers={
-                            "Authorization": f"Bearer {self.longcat_api_key}",
-                            "Content-Type": "application/json",
-                        },
-                        json={
-                            "model": self.longcat_model,
-                            "messages": messages,
-                            "temperature": self.longcat_temperature,
-                            "max_tokens": self.longcat_max_tokens,
-                        },
-                    )
-                    
-                    if response.status_code == 404:
-                        last_error = f"404 at {api_url}"
-                        continue
-                    
-                    response.raise_for_status()
-                    data = response.json()
-                    
-                    # Extract response from OpenAI-compatible format
-                    generated_text = data["choices"][0]["message"]["content"]
-                    
-                    logger.info(
-                        "LongCat response generated",
-                        model=self.longcat_model,
-                        endpoint=api_url,
-                        has_buttons="[BUTTONS]" in generated_text,
-                    )
-                    
-                    return generated_text
-                    
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code != 404:
-                    raise
-                last_error = f"HTTP {e.response.status_code} at {api_url}"
-                continue
-            except Exception as e:
-                last_error = str(e)
-                continue
-        
-        # All endpoints failed
-        raise Exception(f"All LongCat endpoints failed. Last error: {last_error}")
+        async with httpx.AsyncClient(timeout=float(self.longcat_timeout)) as client:
+            response = await client.post(
+                api_url,
+                headers={
+                    "Authorization": f"Bearer {self.longcat_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": self.longcat_model,
+                    "messages": messages,
+                    "temperature": self.longcat_temperature,
+                    "max_tokens": self.longcat_max_tokens,
+                },
+            )
+            
+            response.raise_for_status()
+            data = response.json()
+            
+            # Extract response from OpenAI-compatible format
+            generated_text = data["choices"][0]["message"]["content"]
+            
+            logger.info(
+                "LongCat response generated",
+                model=self.longcat_model,
+                has_buttons="[BUTTONS]" in generated_text,
+            )
+            
+            return generated_text
     
     async def _generate_with_gemini(
         self,
